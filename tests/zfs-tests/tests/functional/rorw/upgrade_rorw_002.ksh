@@ -22,15 +22,6 @@
 #
 
 #
-# Copyright 2007 Sun Microsystems, Inc.  All rights reserved.
-# Use is subject to license terms.
-#
-
-#
-# Copyright (c) 2013, 2016 by Delphix. All rights reserved.
-#
-
-#
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
@@ -50,15 +41,16 @@
 DISK=${DISKS%% *}
 create_pool $TESTPOOL "$DISK"
  
+function cleanup
+{
+        destroy_pool $TESTPOOL
+}
+
+log_onexit cleanup
+
 for i in 1 2 3; do
-  dir=$TESTDIR.$i
   fs=$TESTPOOL/$TESTFS.$i
-
   log_must zfs create -o readonly=on $fs
-  log_must mkdir -p $dir
-  log_must zfs set mountpoint=$dir $fs
-
-  log_must mounted $fs
 done
 
 # Degrade the pool.
@@ -66,7 +58,7 @@ done
 
 read -r DISK1 _ <<<"$DISKS"
 log_must zpool offline -tf $TESTPOOL $DISK1
-#check_all $TESTPOOL "DEGRADED"
+check_all $TESTPOOL "DEGRADED"
 log_must zpool online $TESTPOOL $DISK1
 log_must zpool clear $TESTPOOL
 
@@ -75,15 +67,7 @@ log_must zpool import -o readonly=on $TESTPOOL
 
 log_must zpool set readonly=off $TESTPOOL
 
-log_must printf "success" > $dir/TEST_FILE
-
-# Cleanup
-
-log_must destroy_pool $TESTPOOL
-
-for i in 1 2 3; do
-	dir=$TESTDIR.$i
-	rm -rf $dir
-done
+mntpnt=$(get_prop mountpoint $TESTPOOL/$TESTFS.1)
+log_must printf "success" > $mntpnt/TEST_FILE
 
 log_pass "Filesystem successfully upgraded from ro->rw while degraded"

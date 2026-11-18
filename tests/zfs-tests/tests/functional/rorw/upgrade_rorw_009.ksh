@@ -22,15 +22,6 @@
 #
 
 #
-# Copyright 2007 Sun Microsystems, Inc.  All rights reserved.
-# Use is subject to license terms.
-#
-
-#
-# Copyright (c) 2013, 2016 by Delphix. All rights reserved.
-#
-
-#
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
@@ -42,9 +33,33 @@
 # if the pool has unwriteable disks.
 #
 # STRATEGY:
-# 1. Mount file system ro
-# 2. Upgrade to rw
-# 3. Write a file.
+# 1. Create a pool
+# 2. Export it
+# 3. Make some disks unwriteable
+# 4. Import read-only
+# 5. Make sure it can't switch to writeable
 #
+
+FILE=$TEST_BASE_DIR/vdev_file
+
+function cleanup
+{
+        destroy_pool $TESTPOOL
+	rm $FILE
+}
+
+log_onexit cleanup
+
+truncate -s $MINVDEVSIZE $FILE
+DEV=$(losetup -f)
+
+log_must losetup $DEV $FILE
+create_pool $TESTPOOL "$DEV"
+
+log_must zpool export $TESTPOOL
+log_must losetup -d $DEV
+log_must losetup -r $DEV $FILE
+log_must zpool import -o readonly=on $TESTPOL
+log_mustnot zpool set readonly=off $TESTPOOL
 
 log_pass "Filesystem with unwriteable disks failed upgrade from ro to rw"

@@ -22,15 +22,6 @@
 #
 
 #
-# Copyright 2007 Sun Microsystems, Inc.  All rights reserved.
-# Use is subject to license terms.
-#
-
-#
-# Copyright (c) 2013, 2016 by Delphix. All rights reserved.
-#
-
-#
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
@@ -47,6 +38,27 @@
 # 3. Write a file.
 #
 
-# tests/slog
+function cleanup
+{
+        destroy_pool $TESTPOOL
+}
+
+log_onexit cleanup
+
+DISK=${DISKS%% *}
+REMAIN=${DISK% *}
+log_must zpool create $TESTPOOL $REMAIN log $DISK
+
+for i in 1 2 3; do
+        fs=$TESTPOOL/$TESTFS.$i
+        log_must zfs create -o readonly=on $fs
+done
+
+log_must zpool export $TESTPOOL
+log_must zpool import -o readonly=on $TESTPOOL
+log_must zpool set readonly=off $TESTPOOL
+
+mntpnt=$(get_prop mountpoint $TESTPOOL/$TESTFS.1)
+log_must printf "success" > $mntpnt/TEST_FILE
 
 log_pass "Filesystem successfully upgraded from read-only to read/write"
