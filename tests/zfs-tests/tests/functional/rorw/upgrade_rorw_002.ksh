@@ -25,49 +25,37 @@
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
-. $STF_SUITE/include/libtest.shlib
+. $STF_SUITE/tests/functional/rorw/rorw.kshlib
 
 #
 # DESCRIPTION:
-# Upgrading a read-only mounted filesystem to read/write should succeed
-# when disks are in a degraded state.
+# Upgrading a pool imported read-only to read-write should succeed when
+# the pool is DEGRADED.
 #
 # STRATEGY:
-# 1. Mount file system ro
-# 2. Upgrade to rw
-# 3. Write a file.
+# 1. Create a mirror pool with writable filesystems and seed data
+# 2. Persistently offline one side so the pool is DEGRADED
+# 3. Export and import the pool read-only; verify DEGRADED + RO
+# 4. Set readonly=off; verify still DEGRADED and writes succeed
 #
 
-DISK=${DISKS%% *}
-create_pool $TESTPOOL "$DISK"
- 
-function cleanup
-{
-        destroy_pool $TESTPOOL
-}
+verify_runnable "global"
 
-log_onexit cleanup
+log_assert "ro->rw upgrade succeeds on a DEGRADED mirror"
+log_onexit rorw_cleanup
+rorw_setup_mirror
 
-for i in 1 2 3; do
-  fs=$TESTPOOL/$TESTFS.$i
-  log_must zfs create -o readonly=on $fs
-done
+typeset offline_vdev="${RORW_VDEVS[1]}"
+log_must zpool offline "$RORW_POOL" "$offline_vdev"
+log_must wait_for_degraded "$RORW_POOL"
+log_must check_state "$RORW_POOL" "$offline_vdev" "offline"
 
-# Degrade the pool.
-# procfs/pool_state.ksh creates a degraded pool
+rorw_export_import_readonly
+log_must test "$(get_pool_prop health "$RORW_POOL")" == "DEGRADED"
+log_must check_state "$RORW_POOL" "$offline_vdev" "offline"
+rorw_verify_readonly
 
-read -r DISK1 _ <<<"$DISKS"
-log_must zpool offline -tf $TESTPOOL $DISK1
-check_all $TESTPOOL "DEGRADED"
-log_must zpool online $TESTPOOL $DISK1
-log_must zpool clear $TESTPOOL
-
-log_must zpool export $TESTPOOL
-log_must zpool import -o readonly=on $TESTPOOL
-
-log_must zpool set readonly=off $TESTPOOL
-
-mntpnt=$(get_prop mountpoint $TESTPOOL/$TESTFS.1)
-log_must printf "success" > $mntpnt/TEST_FILE
-
+rorw_upgrade_and_verify
+log_must test "$(get_pool_prop health "$RORW_POOL")" == "DEGRADED"
+log_must check_state "$RORW_POOL" "$offline_vdev" "offline"
 log_pass "Filesystem successfully upgraded from ro->rw while degraded"

@@ -25,40 +25,44 @@
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
-. $STF_SUITE/include/libtest.shlib
+. $STF_SUITE/tests/functional/rorw/rorw.kshlib
 
 #
 # DESCRIPTION:
-# Upgrading a read-only mounted filesystem to read/write should succeed
-# with cache/slog devices present.
+# Upgrading a pool imported read-only to read-write should succeed when
+# cache and slog devices are present.
 #
 # STRATEGY:
-# 1. Mount file system ro
-# 2. Upgrade to rw
-# 3. Write a file.
+# 1. Create a pool with a slog and a cache device
+# 2. Export and import the pool read-only
+# 3. Set readonly=off; verify writes succeed and log/cache remain ONLINE
 #
 
-function cleanup
-{
-        destroy_pool $TESTPOOL
-}
+verify_runnable "global"
 
-log_onexit cleanup
+log_assert "ro->rw upgrade succeeds with cache and slog devices present"
+log_onexit rorw_cleanup
 
-DISK=${DISKS%% *}
-REMAIN=${DISK% *}
-log_must zpool create $TESTPOOL $REMAIN log $DISK
+RORW_FS_COUNT=1
+rorw_create_vdevs 1
+rorw_create_pool stripe
+rorw_create_filesystems
 
-for i in 1 2 3; do
-        fs=$TESTPOOL/$TESTFS.$i
-        log_must zfs create -o readonly=on $fs
-done
+typeset log_vdev="$TEST_BASE_DIR/rorw.$$.log"
+typeset cache_vdev="$TEST_BASE_DIR/rorw.$$.cache"
+log_must truncate -s "$RORW_VDEV_SIZE" "$log_vdev" "$cache_vdev"
+RORW_VDEVS+=("$log_vdev" "$cache_vdev")
 
-log_must zpool export $TESTPOOL
-log_must zpool import -o readonly=on $TESTPOOL
-log_must zpool set readonly=off $TESTPOOL
+log_must zpool add "$RORW_POOL" log "$log_vdev"
+log_must zpool add "$RORW_POOL" cache "$cache_vdev"
+log_must check_state "$RORW_POOL" "$log_vdev" "online"
+log_must check_state "$RORW_POOL" "$cache_vdev" "online"
 
-mntpnt=$(get_prop mountpoint $TESTPOOL/$TESTFS.1)
-log_must printf "success" > $mntpnt/TEST_FILE
+rorw_export_import_readonly
+rorw_verify_readonly
 
-log_pass "Filesystem successfully upgraded from read-only to read/write"
+rorw_upgrade_and_verify
+log_must check_state "$RORW_POOL" "$log_vdev" "online"
+log_must check_state "$RORW_POOL" "$cache_vdev" "online"
+
+log_pass "Filesystem successfully upgraded from read-only to read/write with slog/cache"

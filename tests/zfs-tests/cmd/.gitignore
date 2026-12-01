@@ -30,6 +30,7 @@
 /nvlist_to_lua
 /randfree_file
 /randwritecomp
+/reader
 /read_dos_attributes
 /readmmap
 /renameat2

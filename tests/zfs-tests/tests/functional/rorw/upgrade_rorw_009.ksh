@@ -25,19 +25,17 @@
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
-. $STF_SUITE/include/libtest.shlib
+. $STF_SUITE/tests/functional/rorw/rorw.kshlib
 
 #
 # DESCRIPTION:
-# Upgrading a read-only mounted filesystem to read/write should fail
-# if the pool has unwriteable disks.
+# Upgrading a pool imported read-only to read-write must fail when the
+# underlying pool disks are not writable.
 #
 # STRATEGY:
-# 1. Create a pool
-# 2. Export it
-# 3. Make some disks unwriteable
-# 4. Import read-only
-# 5. Make sure it can't switch to writeable
+# 1. Create a pool, export, and import it read-only
+# 2. Force the underlying device to be read-only
+# 3. Verify readonly=off fails and the pool stays read-only
 #
 
 FILE=$TEST_BASE_DIR/vdev_file
@@ -61,5 +59,6 @@ log_must losetup -d $DEV
 log_must losetup -r $DEV $FILE
 log_must zpool import -o readonly=on $TESTPOL
 log_mustnot zpool set readonly=off $TESTPOOL
+
 
 log_pass "Filesystem with unwriteable disks failed upgrade from ro to rw"

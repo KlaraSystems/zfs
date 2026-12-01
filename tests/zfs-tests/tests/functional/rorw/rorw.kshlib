@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: CDDL-1.0
+#
+# This file and its contents are supplied under the terms of the
+# Common Development and Distribution License ("CDDL"), version 1.0.
+# You may only use this file in accordance with the terms of version
+# 1.0 of the CDDL.
+#
+# A full copy of the text of the CDDL should have accompanied this
+# source.  A copy of the CDDL is also available via the Internet at
+# https://opensource.org/license/CDDL-1.0.
+#
+
+#
+# Copyright (c) 2026, Klara Systems, Inc. All rights reserved.
+#
+
+. $STF_SUITE/include/libtest.shlib
+
+#
+# Shared helpers for pool-level readonly → read-write upgrade tests.
+#
+# Datasets must be created writable. Pool RO comes from
+# `zpool import -o readonly=on` (or `zpool set readonly=on`), not from
+# `zfs create -o readonly=on`. clear_temp_readonly() skips filesystems
+# whose dataset readonly property is on.
+#
+
+export RORW_POOL=${RORW_POOL:-$TESTPOOL}
+export RORW_FS_PREFIX=${RORW_FS_PREFIX:-$TESTFS}
+export RORW_DIR_PREFIX=${RORW_DIR_PREFIX:-$TESTDIR}
+export RORW_FS_COUNT=${RORW_FS_COUNT:-3}
+export RORW_TESTFILE=${RORW_TESTFILE:-rorw-test-file}
+export RORW_CONTENT_RO=${RORW_CONTENT_RO:-rorw-imported-ro}
+export RORW_CONTENT_RW=${RORW_CONTENT_RW:-rorw-upgraded-rw}
+export RORW_VDEV_SIZE=${RORW_VDEV_SIZE:-$MINVDEVSIZE}
+
+typeset -a RORW_VDEVS=()
+typeset RORW_ORIG_SCAN_SUSPEND=""
+typeset RORW_ORIG_REMOVAL_SUSPEND=""
+
+function rorw_fs_name # index
+{
+	echo "$RORW_POOL/${RORW_FS_PREFIX}.$1"
+}
+
+function rorw_mnt_dir # index
+{
+	echo "${RORW_DIR_PREFIX}.$1"
+}
+
+function rorw_unshare_all
+{
+	typeset ds
+
+	poolexists "$RORW_POOL" || return 0
+
+	# nfsd/smbd holds keep datasets busy across export/destroy.
+	for ds in $(zfs list -H -o name -r "$RORW_POOL" 2>/dev/null); do
+		zfs set sharenfs=off "$ds" 2>/dev/null
+		zfs set sharesmb=off "$ds" 2>/dev/null
+		zfs unshare "$ds" 2>/dev/null
+	done
+}
+
+function rorw_cleanup
+{
+	if [[ -n $RORW_ORIG_SCAN_SUSPEND ]]; then
+		set_tunable32 SCAN_SUSPEND_PROGRESS "$RORW_ORIG_SCAN_SUSPEND"
+		RORW_ORIG_SCAN_SUSPEND=""
+	fi
+	if [[ -n $RORW_ORIG_REMOVAL_SUSPEND ]]; then
+		set_tunable32 REMOVAL_SUSPEND_PROGRESS \
+		    "$RORW_ORIG_REMOVAL_SUSPEND"
+		RORW_ORIG_REMOVAL_SUSPEND=""
+	fi
+
+	rorw_unshare_all
+
+	if poolexists "$RORW_POOL"; then
+		destroy_pool "$RORW_POOL"
+	fi
+
+	typeset i
+	for i in {1..$RORW_FS_COUNT}; do
+		rm -rf "$(rorw_mnt_dir $i)"
+	done
+
+	typeset vdev
+	for vdev in "${RORW_VDEVS[@]}"; do
+		rm -f "$vdev"
+	done
+	RORW_VDEVS=()
+}
+
+function rorw_create_vdevs # count
+{
+	typeset -i count=${1:-1}
+	typeset -i i
+
+	RORW_VDEVS=()
+	for ((i = 0; i < count; i++)); do
+		typeset vdev="$TEST_BASE_DIR/rorw.$$.vdev$i"
+		log_must truncate -s "$RORW_VDEV_SIZE" "$vdev"
+		RORW_VDEVS+=("$vdev")
+	done
+}
+
+#
+# Create a pool on previously created file vdevs.
+# topology: "stripe" (default) or "mirror"
+#
+function rorw_create_pool # [topology]
+{
+	typeset topology=${1:-stripe}
+
+	if ((${#RORW_VDEVS[@]} < 1)); then
+		log_fail "rorw_create_pool: no vdevs; call rorw_create_vdevs first"
+	fi
+
+	# A prior test may have left the pool if cleanup was blocked by a share.
+	if poolexists "$RORW_POOL"; then
+		rorw_unshare_all
+		destroy_pool "$RORW_POOL"
+	fi
+
+	if [[ $topology == "mirror" ]]; then
+		if ((${#RORW_VDEVS[@]} < 2)); then
+			log_fail "rorw_create_pool: mirror requires >= 2 vdevs"
+		fi
+		log_must zpool create -f -O canmount=off "$RORW_POOL" \
+		    mirror "${RORW_VDEVS[@]}"
+	else
+		log_must zpool create -f -O canmount=off "$RORW_POOL" \
+		    "${RORW_VDEVS[@]}"
+	fi
+}
+
+#
+# Create writable filesystems, seed each with a readable file.
+#
+function rorw_create_filesystems
+{
+	typeset -i i
+	for i in {1..$RORW_FS_COUNT}; do
+		typeset fs="$(rorw_fs_name $i)"
+		typeset dir="$(rorw_mnt_dir $i)"
+
+		log_must zfs create -o mountpoint="$dir" "$fs"
+		log_must ismounted "$fs"
+		log_must eval "echo $RORW_CONTENT_RO > $dir/$RORW_TESTFILE"
+		log_must test "$(cat "$dir/$RORW_TESTFILE")" == "$RORW_CONTENT_RO"
+	done
+}
+
+function rorw_export_import_readonly
+{
+	log_must zpool export "$RORW_POOL"
+	log_must zpool import -d "$TEST_BASE_DIR" -o readonly=on "$RORW_POOL"
+	log_must test "$(get_pool_prop readonly "$RORW_POOL")" == "on"
+}
+
+function rorw_verify_readonly
+{
+	typeset -i i
+	for i in {1..$RORW_FS_COUNT}; do
+		typeset fs="$(rorw_fs_name $i)"
+		typeset dir="$(rorw_mnt_dir $i)"
+
+		log_must ismounted "$fs"
+		log_must test "$(cat "$dir/$RORW_TESTFILE")" == "$RORW_CONTENT_RO"
+		log_mustnot eval "echo should-fail > $dir/$RORW_TESTFILE.new"
+	done
+}
+
+function rorw_upgrade_and_verify
+{
+	log_must zpool set readonly=off "$RORW_POOL"
+	log_must test "$(get_pool_prop readonly "$RORW_POOL")" == "off"
+
+	typeset -i i
+	for i in {1..$RORW_FS_COUNT}; do
+		typeset fs="$(rorw_fs_name $i)"
+		typeset dir="$(rorw_mnt_dir $i)"
+
+		log_must ismounted "$fs"
+		log_must test "$(get_prop readonly "$fs")" == "off"
+		log_must eval "echo $RORW_CONTENT_RW > $dir/$RORW_TESTFILE"
+		log_must test "$(cat "$dir/$RORW_TESTFILE")" == "$RORW_CONTENT_RW"
+	done
+}
+
+#
+# Convenience: stripe pool + filesystems ready to export.
+#
+function rorw_setup_stripe
+{
+	rorw_create_vdevs 1
+	rorw_create_pool stripe
+	rorw_create_filesystems
+}
+
+#
+# Convenience: mirror pool + filesystems ready to export.
+#
+function rorw_setup_mirror
+{
+	rorw_create_vdevs 2
+	rorw_create_pool mirror
+	rorw_create_filesystems
+}

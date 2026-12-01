@@ -69,6 +69,16 @@ function try_pool_import # pool opts message
 	zpool import $opts $pool 2>&1 | grep -i "$msg"
 }
 
+function try_pool_command # pool opts message
+{
+	typeset command=$1
+	typeset pool=${2:-$MMP_POOL}
+	typeset opts=$3
+	typeset msg=$4
+
+	zpool $command $opts $pool 2>&1 | grep -i "$msg"
+}
+
 function mmp_set_hostid
 {
 	typeset hostid=$1
@@ -99,13 +109,11 @@ function mmp_pool_create_simple # pool dir
 	log_must zpool set multihost=on $pool
 }
 
-function mmp_pool_create # pool dir
+function mmp_pool_start # pool dir
 {
 	typeset pool=${1:-$MMP_POOL}
 	typeset dir=${2:-$MMP_DIR}
 	typeset opts="-VVVVV -T120 -M -k0 -f $dir -E -p $pool"
-
-	mmp_pool_create_simple $pool $dir
 
 	log_must mv $MMP_CACHE ${MMP_CACHE}.stale
 	log_must zpool export $pool
@@ -119,6 +127,15 @@ function mmp_pool_create # pool dir
 		log_must pgrep ztest
 		log_must sleep 5
 	done
+}
+
+function mmp_pool_create # pool dir
+{
+	typeset pool=${1:-$MMP_POOL}
+	typeset dir=${2:-$MMP_DIR}
+
+	mmp_pool_create_simple $pool $dir
+	mmp_pool_start $pool $dir
 }
 
 function mmp_pool_destroy # pool dir

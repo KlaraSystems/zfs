@@ -25,45 +25,34 @@
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
-. $STF_SUITE/include/libtest.shlib
+. $STF_SUITE/tests/functional/rorw/rorw.kshlib
 
 #
 # DESCRIPTION:
-# Upgrading a read-only mounted filesystem to read/write should succeed
-# in the presence of an unused checkpoint.
+# Upgrading a pool imported read-only to read-write should succeed when
+# an unused pool checkpoint is present, and the checkpoint must survive.
 #
 # STRATEGY:
-# 1. Mount file system ro
-# 2. Create a checkpoint
-# 3. Upgrade to rw
-# 4. Write a file.
+# 1. Create a pool with writable filesystems and seed data
+# 2. Take a pool checkpoint
+# 3. Export and import the pool read-only
+# 4. Set readonly=off; verify writes succeed and the checkpoint remains
 #
 
-DISK=${DISKS%% *}
-create_pool $TESTPOOL "$DISK"
+verify_runnable "global"
 
-function cleanup
-{
-        destroy_pool $TESTPOOL
-}
+log_assert "ro->rw upgrade succeeds with an unused checkpoint present"
+log_onexit rorw_cleanup
+rorw_setup_stripe
 
-log_onexit cleanup
+log_must zpool checkpoint "$RORW_POOL"
+# Parsable checkpoint property is 0 with no checkpoint, non-zero when set.
+log_must test "$(get_pool_prop checkpoint "$RORW_POOL")" != "0"
 
-for i in 1 2 3; do
-	fs=$TESTPOOL/$TESTFS.$i
-	log_must zfs create -o readonly=on $fs
-	log_must mounted $fs
-done
+rorw_export_import_readonly
+log_must test "$(get_pool_prop checkpoint "$RORW_POOL")" != "0"
+rorw_verify_readonly
 
-# Checkpoint
-
-log_must zpool checkpoint $TESTPOOL
-log_must zpool export $TESTPOOL
-log_must zpool import -o readonly=on $TESTPOOL
-
-log_must zpool set readonly=off $TESTPOOL
-
-mntpnt=$(get_prop mountpoint $TESTPOOL/$TESTFS.1)
-log_must printf "success" > $mntpnt/TEST_FILE
-
-log_pass "Filesystem successfully upgraded from read-only to read/write"
+rorw_upgrade_and_verify
+log_must test "$(get_pool_prop checkpoint "$RORW_POOL")" != "0"
+log_pass "Filesystem successfully upgraded from read-only to read/write with checkpoint"

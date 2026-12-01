@@ -25,52 +25,62 @@
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
-. $STF_SUITE/include/libtest.shlib
+. $STF_SUITE/tests/functional/rorw/rorw.kshlib
 
 #
 # DESCRIPTION:
-# Upgrading a read-only mounted filesystem to read/write should succeed
-# during a scrub/resilver.
+# Upgrading a pool imported read-only to read-write should succeed while
+# a resilver is in progress.
 #
 # STRATEGY:
-# 1. Mount file system ro
-# 2. Trigger a resilver
-# 3. Upgrade to rw
-# 4. Write a file.
+# 1. Create a single-disk pool, write data, and suspend scan progress
+# 2. Attach a second disk to start a resilver; verify it is in progress
+# 3. Export and import the pool read-only
+# 4. Set readonly=off; verify writes succeed while still resilvering
+# 5. Resume the scan and wait for resilver to complete
 #
 
-DISK=${DISKS%% *}
-create_pool $TESTPOOL "$DISK"
+verify_runnable "global"
 
-for i in 1 2 3; do
-  dir=$TESTDIR.$i
-  fs=$TESTPOOL/$TESTFS.$i
+function cleanup
+{
+	rorw_cleanup
+}
 
-  log_must zfs create -o readonly=on $fs
-  log_must mkdir -p $dir
-  log_must zfs set mountpoint=$dir $fs
+log_assert "ro->rw upgrade succeeds during an in-progress resilver"
+log_onexit cleanup
 
-  log_must mounted $fs
-done
+RORW_ORIG_SCAN_SUSPEND=$(get_tunable SCAN_SUSPEND_PROGRESS)
 
-log_must zpool resilver $TESTPOOL
+# Larger vdevs so a small bulk write leaves the attach with real work.
+RORW_VDEV_SIZE=$((MINVDEVSIZE * 2))
+rorw_create_vdevs 1
+rorw_create_pool stripe
+rorw_create_filesystems
 
-sleep 2 # let the resilver get rolling
+# Give the resilver something to do.
+typeset dir="$(rorw_mnt_dir 1)"
+log_must dd if=/dev/urandom of="$dir/bulk" bs=1M count=16
+sync_pool "$RORW_POOL"
 
-log_must zpool export $TESTPOOL
-log_must zpool import -o readonly=off $TESTPOOL
+# Unused second vdev for attach (must not already be in the pool).
+typeset attach_vdev="$TEST_BASE_DIR/rorw.$$.attach"
+log_must truncate -s "$RORW_VDEV_SIZE" "$attach_vdev"
+RORW_VDEVS+=("$attach_vdev")
 
-log_must zpool set readonly=off $TESTPOOL
+log_must set_tunable32 SCAN_SUSPEND_PROGRESS 1
+log_must zpool attach "$RORW_POOL" "${RORW_VDEVS[0]}" "$attach_vdev"
+log_must is_pool_resilvering "$RORW_POOL"
 
-log_must printf "success" > $dir/TEST_FILE
+rorw_export_import_readonly
+rorw_verify_readonly
 
-# Cleanup
+rorw_upgrade_and_verify
+log_must is_pool_resilvering "$RORW_POOL"
 
-log_must destroy_pool $TESTPOOL
-
-for i in 1 2 3; do
-	dir=$TESTDIR.$i
-	rm -rf $dir
-done
+log_must set_tunable32 SCAN_SUSPEND_PROGRESS "$RORW_ORIG_SCAN_SUSPEND"
+RORW_ORIG_SCAN_SUSPEND=""
+log_must zpool wait -t resilver "$RORW_POOL"
+log_must is_pool_resilvered "$RORW_POOL"
 
 log_pass "Filesystem successfully upgraded from ro to rw during resilver"

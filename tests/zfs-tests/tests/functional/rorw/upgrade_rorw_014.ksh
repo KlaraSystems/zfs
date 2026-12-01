@@ -34,22 +34,62 @@
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
-. $STF_SUITE/include/libtest.shlib
+. $STF_SUITE/tests/functional/rorw/rorw.kshlib
 
 #
 # DESCRIPTION:
-# Upgrading a read-only mounted filesystem to read/write should succeed
-# in the presence of active samba mounts.
+# Upgrading a pool imported read-only to read-write should succeed with
+# an active SMB usershare of a dataset.
 #
 # STRATEGY:
-# 1. Mount file system ro
-# 2. Create a network mount.
-# 3. Upgrade to rw
+# 1. Create a pool and enable sharesmb (Samba usershare)
+# 2. Export and import the pool read-only; verify the share remains
+# 3. Set readonly=off; verify writes succeed and the share remains
 #
 
-# !!!
-# What happens to the network mount? It was presumably generated on a ro
-# fs, will it care that the underlying system became writeable?  Will it
-# upgrade itself?
+verify_runnable "global"
 
-log_pass "Filesystem successfully upgraded from ro to rw while samba mounted"
+is_linux || log_unsupported "SMB usershare checks only implemented for Linux"
+[[ -d /var/lib/samba/usershares ]] || \
+    log_unsupported "Samba usershares disabled"
+
+typeset shared_fs=""
+typeset share_name=""
+
+function cleanup
+{
+	if [[ -n $shared_fs ]] && datasetexists "$shared_fs"; then
+		zfs set sharesmb=off "$shared_fs" || true
+	fi
+	if [[ -n $share_name ]]; then
+		rm -f "/var/lib/samba/usershares/$share_name"
+	fi
+	rorw_cleanup
+}
+
+log_assert "ro->rw upgrade succeeds with an active SMB usershare"
+log_onexit cleanup
+
+RORW_FS_COUNT=1
+rorw_setup_stripe
+
+shared_fs="$(rorw_fs_name 1)"
+# Samba usershare name maps '-' and '/' to '_'.
+share_name="${shared_fs//[-\/]/_}"
+
+log_must zfs set sharesmb=on "$shared_fs"
+log_must is_shared_smb "$shared_fs"
+
+rorw_export_import_readonly
+log_must is_shared_smb "$shared_fs"
+rorw_verify_readonly
+
+rorw_upgrade_and_verify
+log_must is_shared_smb "$shared_fs"
+
+log_must zfs set sharesmb=off "$shared_fs"
+shared_fs=""
+rm -f "/var/lib/samba/usershares/$share_name"
+share_name=""
+
+log_pass "Filesystem successfully upgraded from ro to rw while samba shared"

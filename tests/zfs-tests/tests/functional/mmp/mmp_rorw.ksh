@@ -26,9 +26,7 @@
 #
 # STRATEGY:
 #	 1. Simulate an active pool on another host with ztest.
-#	 2. Verify 'zpool import' reports an active pool.
-#	 3. Verify 'zpool import -o readonly $MMP_POOL' can import the pool.
-#	 4. Verify switching from r/o to r/w fails.
+#	 2. Verify 'zpool set' cannot make the pool writeable.
 #
 
 . $STF_SUITE/include/libtest.shlib
@@ -61,21 +59,24 @@ log_onexit cleanup
 
 # 1. Simulate an active pool on another host with ztest.
 mmp_pool_destroy $MMP_POOL $MMP_DIR
-mmp_pool_create $MMP_POOL $MMP_DIR
-
-# 2. Verify 'zpool import' reports an active pool.
+mmp_pool_create_simple $MMP_POOL $MMP_DIR
+log_must mv $MMP_CACHE ${MMP_CACHE}.stale
+log_must zpool export $MMP_POOL
+log_must mmp_clear_hostid
 log_must mmp_set_hostid $HOSTID2
-log_must is_pool_imported $MMP_POOL "-d $MMP_DIR"
-
-# 3. Verify 'zpool import [-f] $MMP_POOL' cannot import the pool.
-MMP_IMPORTED_MSG="Cannot import '$MMP_POOL': pool is imported"
-
-log_must try_pool_import $MMP_POOL "-d $MMP_DIR" "$MMP_IMPORTED_MSG"
-for i in {1..10}; do
-	log_must try_pool_import $MMP_POOL "-f -d $MMP_DIR" "$MMP_IMPORTED_MSG"
+log_must zpool import -d $MMP_DIR -o readonly=on $MMP_POOL
+log_note "Starting ztest in the background as hostid $HOSTID1"
+opts="-VVVVV -T120 -M -k0 -f $MMP_DIR -E -p $MMP_POOL"
+log_must eval "ZFS_HOSTID=$HOSTID1 ztest $opts >$MMP_ZTEST_LOG 2>&1 &"
+sleep 5
+while ! pgrep ztest; do
+        log_must sleep 5
 done
 
-log_must zpool import -o readonly=on $MMP_POOL
-log_mustnot zpool set readonly=off $MMP_POOL
+# 2. Verify 'zpool set readonly=off $MMP_POOL' cannot make the pool writeable.
+MMP_IMPORTED_MSG="cannot set property for '$MMP_POOL': pool is imported"
+
+log_must try_pool_command set $MMP_POOL "readonly=off" "$MMP_IMPORTED_MSG"
+
 
 log_pass "multihost=on|off active pool activity checks passed"

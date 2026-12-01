@@ -71,6 +71,8 @@ scripts_zfs_tests_bin_PROGRAMS += %D%/manipulate_user_buffer
 scripts_zfs_tests_bin_PROGRAMS += %D%/mkbusy %D%/mkfile %D%/mkfiles %D%/mktree
 %C%_mkfile_LDADD = $(LTLIBINTL)
 
+scripts_zfs_tests_bin_PROGRAMS += %D%/reader
+
 
 scripts_zfs_tests_bin_PROGRAMS += %D%/mmap_exec %D%/mmap_seek %D%/mmap_sync %D%/mmapwrite %D%/readmmap
 %C%_mmapwrite_LDADD = -lpthread

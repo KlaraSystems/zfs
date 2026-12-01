@@ -25,41 +25,27 @@
 # Copyright (c) 2026, Klara Systems, Inc.  All rights reserved.
 #
 
-. $STF_SUITE/include/libtest.shlib
+. $STF_SUITE/tests/functional/rorw/rorw.kshlib
 
 #
 # DESCRIPTION:
-# Upgrading a read-only mounted filesystem to read/write should succeed.
+# Upgrading a pool imported read-only to read-write should succeed and
+# remount datasets writable.
 #
 # STRATEGY:
-# 1. Mount file system ro
-# 2. Upgrade to rw
-# 3. Write a file.
+# 1. Create a pool with writable filesystems and seed data
+# 2. Export and import the pool read-only
+# 3. Verify reads succeed and writes fail
+# 4. Set readonly=off and verify writes succeed on all filesystems
 #
 
-# Probably want to create a "mount readonly" thing in shlib.
-# zpool import -o readonly=on pool
+verify_runnable "global"
 
-function cleanup
-{
-	destroy_pool $TESTPOOL
-}
-
-log_onexit cleanup
-
-DISK=${DISKS%% *}
-create_pool $TESTPOOL "$DISK"
- 
-for i in 1 2 3; do
-	fs=$TESTPOOL/$TESTFS.$i
-	log_must zfs create -o readonly=on $fs
-done
-
-log_must zpool export $TESTPOOL
-log_must zpool import -o readonly=on $TESTPOOL
-log_must zpool set readonly=off $TESTPOOL
-
-mntpnt=$(get_prop mountpoint $TESTPOOL/$TESTFS.1)
-log_must printf "success" > $mntpnt/TEST_FILE
+log_assert "ro import then zpool set readonly=off remounts filesystems rw"
+log_onexit rorw_cleanup
+rorw_setup_stripe
+rorw_export_import_readonly
+rorw_verify_readonly
+rorw_upgrade_and_verify
 
 log_pass "Filesystem successfully upgraded from read-only to read/write"
