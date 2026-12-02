@@ -6369,19 +6369,30 @@ spa_rollback_log_sm_data(spa_t *spa)
 int
 spa_make_writeable(spa_t *spa)
 {
+	int error = 0;
+
 	uberblock_t ub;
 	nvlist_t *label;
-	int error;
 	vdev_uberblock_load(spa->spa_root_vdev, &ub, &label);
-	if (ub.ub_txg != spa->spa_uberblock.ub_txg) {
+	if (ub.ub_txg != spa->spa_uberblock.ub_txg ||
+	    ub.ub_timestamp != spa->spa_uberblock.ub_timestamp) {
 		make_writeable_failed(spa, "newer uberblock detected: "
-		    "txg %llu (had %llu)", (u_longlong_t)ub.ub_txg,
-		    (u_longlong_t)spa->spa_uberblock.ub_txg);
+		    "txg %llu @ %llu (had %llu %llu)", (u_longlong_t)ub.ub_txg,
+		    (u_longlong_t)ub.ub_timestamp,
+		    (u_longlong_t)spa->spa_uberblock.ub_txg,
+		    (u_longlong_t)spa->spa_uberblock.ub_timestamp);
 		error = SET_ERROR(EREMOTEIO);
 		nvlist_free(label);
 		goto err2;
 	}
 	nvlist_free(label);
+
+	if (spa_multihost(spa)) {
+		error = spa_activity_check(spa, &spa->spa_uberblock,
+		    spa->spa_config, B_TRUE);
+	}
+	if (error != 0)
+		goto err2;
 
 	/*
 	 * Imported read-write, then switched to read-only in this session.

@@ -1714,6 +1714,13 @@ again:
 			    !svr->svr_thread_exit)
 				delay(hz);
 
+			if (svr->svr_thread_exit) {
+				mutex_enter(&svr->svr_lock);
+				spa_config_enter(spa, SCL_CONFIG, FTAG,
+				    RW_READER);
+				    break;
+			}
+
 			mutex_enter(&vca.vca_lock);
 			while (vca.vca_outstanding_bytes >
 			    zfs_remove_max_copy_bytes) {

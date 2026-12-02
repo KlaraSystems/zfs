@@ -40,16 +40,18 @@
 
 FILE=$TEST_BASE_DIR/vdev_file
 
+truncate -s $MINVDEVSIZE $FILE
+DEV=$(losetup -f)
+
 function cleanup
 {
+	losetup -d $DEV
         destroy_pool $TESTPOOL
 	rm $FILE
 }
 
 log_onexit cleanup
 
-truncate -s $MINVDEVSIZE $FILE
-DEV=$(losetup -f)
 
 log_must losetup $DEV $FILE
 create_pool $TESTPOOL "$DEV"

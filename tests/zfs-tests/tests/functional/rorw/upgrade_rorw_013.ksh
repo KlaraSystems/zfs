@@ -90,6 +90,7 @@ typeset local_mnt="$(rorw_mnt_dir 1)"
 log_must zfs set sharenfs=on "$shared_fs"
 log_must is_shared "$shared_fs"
 
+log_must chmod -R go+w "$local_mnt"
 log_must mkdir -p "$nfs_mnt"
 if ! mount -t nfs -o vers=3,soft,timeo=30 "127.0.0.1:$local_mnt" \
     "$nfs_mnt"; then
