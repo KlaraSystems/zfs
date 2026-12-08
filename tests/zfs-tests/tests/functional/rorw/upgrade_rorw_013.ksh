@@ -75,6 +75,7 @@ function cleanup
 		zfs set sharenfs=off "$shared_fs" || true
 		zfs unshare "$shared_fs" 2>/dev/null
 	fi
+	zpool sync $RORW_POOL
 	rorw_cleanup
 }
 
