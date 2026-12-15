@@ -189,6 +189,7 @@ uint_t zfs_multihost_fail_intervals = MMP_DEFAULT_FAIL_INTERVALS;
 
 static const void *const mmp_tag = "mmp_write_uberblock";
 static __attribute__((noreturn)) void mmp_thread(void *arg);
+static __attribute__((noreturn)) void mmp_read_thread(void *arg);
 
 void
 mmp_init(spa_t *spa)
@@ -241,6 +242,19 @@ mmp_thread_start(spa_t *spa)
 			    "gethrtime %llu", spa_name(spa), gethrtime());
 		}
 		mutex_exit(&mmp->mmp_thread_lock);
+	} else {
+#ifdef _KERNEL	
+		mutex_enter(&mmp->mmp_thread_lock);
+		if (!mmp->mmp_thread) {
+			mmp->mmp_thread = thread_create(NULL, 0,
+			    mmp_read_thread, spa, 0, &p0, TS_RUN, defclsyspri);
+			zfs_dbgmsg("MMP reader thread started pool '%s' "
+			    "gethrtime %llu", spa_name(spa), gethrtime());
+		}
+		mutex_exit(&mmp->mmp_thread_lock);
+#else
+		(void) mmp_read_thread;
+#endif
 	}
 }
 
@@ -249,6 +263,7 @@ mmp_thread_stop(spa_t *spa)
 {
 	mmp_thread_t *mmp = &spa->spa_mmp;
 
+	zfs_dbgmsg("Trying to stop");
 	mutex_enter(&mmp->mmp_thread_lock);
 	mmp->mmp_thread_exiting = 1;
 	cv_broadcast(&mmp->mmp_thread_cv);
@@ -704,6 +719,38 @@ mmp_thread(void *arg)
 	mmp_thread_exit(mmp, &mmp->mmp_thread, &cpr);
 
 	thread_exit();
+}
+
+static __attribute__((noreturn)) void
+mmp_read_thread(void *arg)
+{
+	spa_t *spa = (spa_t *)arg;
+	mmp_thread_t *mmp = &spa->spa_mmp;
+	callb_cpr_t cpr;
+
+	mmp_thread_enter(mmp, &cpr);
+	while (!mmp->mmp_thread_exiting) {
+		boolean_t suspended = spa_suspended(spa);
+		boolean_t multihost = spa_multihost(spa);
+
+		if (multihost && !suspended &&
+		    spa_mmp_remote_host_activity(spa)) {
+			zfs_dbgmsg("suspending");
+			zio_suspend(spa, NULL, ZIO_SUSPEND_MMP);
+		}
+
+		uint64_t mmp_interval =
+		    MSEC2NSEC(MMP_INTERVAL_OK(zfs_multihost_interval));
+		hrtime_t next_time = gethrtime() + mmp_interval;
+		zfs_dbgmsg("exiting %d", mmp->mmp_thread_exiting);
+		(void) cv_timedwait_idle_hires(&mmp->mmp_thread_cv,
+		    &mmp->mmp_thread_lock, next_time, USEC2NSEC(100),
+		    CALLOUT_FLAG_ABSOLUTE);
+	}
+	mmp_thread_exit(mmp, &mmp->mmp_thread, &cpr);
+
+	thread_exit();
+
 }
 
 /*

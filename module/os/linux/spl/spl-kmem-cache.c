@@ -870,7 +870,7 @@ spl_kmem_cache_destroy(spl_kmem_cache_t *skc)
 	ASSERT3U(skc->skc_obj_emergency, ==, 0);
 	ASSERT(list_empty(&skc->skc_complete_list));
 
-	ASSERT3U(percpu_counter_sum(&skc->skc_linux_alloc), ==, 0);
+	ASSERT3UF(percpu_counter_sum(&skc->skc_linux_alloc), ==, 0, "%s", skc->skc_name);
 	percpu_counter_destroy(&skc->skc_linux_alloc);
 
 	spin_unlock(&skc->skc_lock);

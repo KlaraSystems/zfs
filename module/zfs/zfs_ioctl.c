@@ -1580,12 +1580,27 @@ zfs_ioc_pool_import(zfs_cmd_t *zc)
 static int
 zfs_ioc_pool_export(zfs_cmd_t *zc)
 {
-	int error;
 	boolean_t force = (boolean_t)zc->zc_cookie;
 	boolean_t hardforce = (boolean_t)zc->zc_guid;
+	spa_t *spa;
 
 	zfs_log_history(zc);
-	error = spa_export(zc->zc_name, NULL, force, hardforce);
+	int error = spa_open(zc->zc_name, &spa, FTAG);
+	if (spa_suspended(spa)) {
+		if (spa_writeable(spa))
+			error = SET_ERROR(EAGAIN);
+		else {
+			/*
+			 * Resume any suspended I/Os.
+			 */
+			if (zio_resume(spa) != 0)
+				error = SET_ERROR(EIO);
+		}
+	}
+
+	spa_close(spa, FTAG);
+	if (error == 0)
+		error = spa_export(zc->zc_name, NULL, force, hardforce);
 
 	return (error);
 }
@@ -7638,7 +7653,7 @@ zfs_ioctl_init(void)
 	zfs_ioctl_register_pool(ZFS_IOC_POOL_DESTROY, zfs_ioc_pool_destroy,
 	    zfs_secpolicy_config, B_FALSE, POOL_CHECK_SUSPENDED);
 	zfs_ioctl_register_pool(ZFS_IOC_POOL_EXPORT, zfs_ioc_pool_export,
-	    zfs_secpolicy_config, B_FALSE, POOL_CHECK_SUSPENDED);
+	    zfs_secpolicy_config, B_FALSE, POOL_CHECK_NONE);
 
 	zfs_ioctl_register_pool(ZFS_IOC_POOL_STATS, zfs_ioc_pool_stats,
 	    zfs_secpolicy_read, B_FALSE, POOL_CHECK_NONE);

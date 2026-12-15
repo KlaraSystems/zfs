@@ -74,9 +74,9 @@ while ! pgrep ztest; do
 done
 
 # 2. Verify 'zpool set readonly=off $MMP_POOL' cannot make the pool writeable.
-MMP_IMPORTED_MSG="cannot set property for '$MMP_POOL': pool is imported"
+MMP_IMPORTED_MSG="cannot set property for '$MMP_POOL': pool I/O is currently suspended"
 
 log_must try_pool_command set $MMP_POOL "readonly=off" "$MMP_IMPORTED_MSG"
-
+log_must zpool export $MMP_POOL
 
 log_pass "multihost=on|off active pool activity checks passed"
